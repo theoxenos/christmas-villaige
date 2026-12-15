@@ -53,6 +53,13 @@
   body.mex-mode .plaque { border-color:#0f766e; outline-color:#d97706; transform:rotate(1deg); }
   body.mex-mode .plaque h1 { color:#b0341f; font-size:40px; }
   body.mex-mode .controls { background:linear-gradient(180deg, rgba(124,45,18,.93), rgba(94,32,12,.95)); }
+  /* third-scene (Dutch canal) chrome */
+  body.nl-mode .scene1-only { display:none !important; }
+  body.nl-mode .plaque { border-color:#e8590c; outline-color:#21468b; transform:rotate(1.2deg); }
+  body.nl-mode .plaque h1 { color:#21468b; font-size:42px; }
+  body.nl-mode .controls { background:linear-gradient(180deg, rgba(27,54,93,.94), rgba(17,36,63,.95)); }
+  body.nl-mode .controls button.active { background:#e8590c; border-color:#ffd8a8; color:#fff7e8; }
+  body.nl-mode #btnSnow { display:inline-block !important; }
   .controls .sep { width:1px; height:24px; background:rgba(247,231,189,.3); }
   .controls .speed { display:flex; align-items:center; gap:8px; color:#f7e7bd; font-family:'Special Elite',monospace; font-size:12px; }
   .controls input[type=range] { -webkit-appearance:none; appearance:none; width:110px; height:4px; border-radius:2px; background:rgba(247,231,189,.35); outline:none; cursor:pointer; }
@@ -106,6 +113,7 @@
 <div class="controls">
   <button id="btnScene1" class="active">❄ Winterholly · 1952</button>
   <button id="btnScene2">🇲🇽 Navidad · El Pueblo</button>
+  <button id="btnScene3">🇳🇱 Kerst · Op de Gracht</button>
   <div class="sep"></div>
   <button id="btnTrain" class="active scene1-only">🚂 Train Running</button>
   <div class="speed scene1-only"><span>Speed</span><input id="speedRange" type="range" min="0" max="2.5" step="0.1" value="1"></div>
@@ -331,6 +339,8 @@ const stainedTex = canvasTex(256,256,(g,w,h)=>{
 const world = new THREE.Group(); scene.add(world);
 /* second scene — Navidad en el Pueblo (built further below, toggled by switchScene) */
 const mexWorld = new THREE.Group(); mexWorld.visible = false; scene.add(mexWorld);
+/* third scene — Kerst op de Gracht (built further below, toggled by switchScene) */
+const nlWorld = new THREE.Group(); nlWorld.visible = false; scene.add(nlWorld);
 let activeScene = 1;
 let groundSparkles = null;
 {
@@ -1684,8 +1694,772 @@ for(const [x,z] of [[-4.5,8.2],[4.5,-8.2],[-8.2,-4.5],[8.2,4.5],[0,8.6],[0,-8.6]
   makePoinsettia(mexWorld,x,z,1.1);
 
 /* ============================================================
+   SCENE 3 — Kerst op de Gracht (Christmas in the Netherlands)
+   Stepped-gable canal houses, a frozen gracht with skaters, a
+   windmill, the Pakjesboot with Sinterklaas, bicycles and klompen.
+   ============================================================ */
+const nlSmokeEmitters=[];
+const nlFlags=[], nlSkaters=[];
+let windmillPivot=null, nlBellPivot=null, sintGroup=null, boatGroup=null, nlTreeGroup=null, nlCarolers=null;
+let windmillBoost=0, sintJump=0, sintBaseY=0, boatBaseY=0, nlBellHit=0;
+
+const brickTex = canvasTex(256,256,(g,w,h)=>{
+  g.fillStyle='#9a8874'; g.fillRect(0,0,w,h);
+  const cols=['#9c4a3a','#a85a44','#8e4034','#b06a4e','#7d3b32','#a04a38'];
+  const bh=21, bw=62;
+  for(let r=0;r<h/bh;r++) for(let c=-1;c<w/bw+1;c++){
+    g.fillStyle=pick(cols);
+    g.fillRect(c*bw+(r%2)*bw/2+2, r*bh+2, bw-4, bh-4);
+  }
+  g.fillStyle='rgba(255,255,255,.10)';
+  for(let i=0;i<200;i++) g.fillRect(rand(0,w),rand(0,h),2,2);
+},2,2);
+const pavementTex = canvasTex(512,512,(g,w,h)=>{
+  g.fillStyle='#6e7c86'; g.fillRect(0,0,w,h);
+  const cols=['#8b9aa4','#7d8b95','#97a6ae','#74828c','#a3b0b6'];
+  for(let y=0;y<8;y++) for(let x=-1;x<9;x++){
+    g.fillStyle=pick(cols);
+    const ox=(y%2)*32;
+    g.beginPath();
+    if(g.roundRect) g.roundRect(x*64+ox-32+3,y*64+4,58,56,12); else g.rect(x*64+ox-32+3,y*64+4,58,56);
+    g.fill();
+  }
+  g.fillStyle='rgba(255,255,255,.20)';
+  for(let i=0;i<320;i++) g.fillRect(rand(0,w),rand(0,h),3,3);
+},7,7);
+const iceTex = canvasTex(512,256,(g,w,h)=>{
+  g.fillStyle='#a9d2e6'; g.fillRect(0,0,w,h);
+  const gr=g.createLinearGradient(0,0,0,h);
+  gr.addColorStop(0,'rgba(255,255,255,.28)'); gr.addColorStop(1,'rgba(70,130,170,.22)');
+  g.fillStyle=gr; g.fillRect(0,0,w,h);
+  g.strokeStyle='rgba(255,255,255,.5)';
+  for(let i=0;i<26;i++){
+    g.lineWidth=rand(1,2.5); g.beginPath();
+    g.arc(rand(0,w),rand(0,h),rand(18,90),rand(0,6),rand(0,6)+rand(0.4,1.6)); g.stroke();
+  }
+  g.strokeStyle='rgba(255,255,255,.65)';
+  for(let i=0;i<18;i++){
+    g.lineWidth=1; g.beginPath();
+    let x=rand(0,w), y=rand(0,h); g.moveTo(x,y);
+    for(let j=0;j<4;j++){ x+=rand(-46,46); y+=rand(-20,20); g.lineTo(x,y); }
+    g.stroke();
+  }
+  g.fillStyle='rgba(255,255,255,.35)';
+  for(let i=0;i<24;i++){ g.beginPath(); g.ellipse(rand(0,w),rand(0,h),rand(14,60),rand(3,9),rand(-.4,.4),0,7); g.fill(); }
+},9,1);
+const flagTex = canvasTex(128,96,(g,w,h)=>{
+  g.fillStyle='#ae1c28'; g.fillRect(0,0,w,h/3);
+  g.fillStyle='#f5f5f5'; g.fillRect(0,h/3,w,h/3);
+  g.fillStyle='#21468b'; g.fillRect(0,2*h/3,w,h/3);
+});
+function makeTulipPot(parent,x,z,s=1,y=0){
+  const g=new THREE.Group(); g.position.set(x,y,z); g.scale.setScalar(s); parent.add(g);
+  cyl(0.3,0.22,0.4, M(0xb85c38,{r:0.8}), g, 0,0.2,0,{seg:14});
+  for(let i=0;i<6;i++){
+    const a=i/6*Math.PI*2;
+    const lf=cone(0.07,0.42, M(0x2e7d4f,{r:0.9}), g, Math.cos(a)*0.18,0.5,Math.sin(a)*0.18,{seg:6,cast:false});
+    lf.rotation.set(Math.sin(a)*0.5,0,-Math.cos(a)*0.5);
+  }
+  const cols=[0xc21f2e,0xffd94d,0xe75480];
+  for(let i=0;i<3;i++){
+    const a=i/3*Math.PI*2+0.5, px=Math.cos(a)*0.14, pz=Math.sin(a)*0.14;
+    cyl(0.025,0.03,0.5, M(0x2e7d4f,{r:0.9}), g, px,0.62,pz,{seg:6,cast:false});
+    const cup=sph(0.11, M(cols[i],{r:0.55}), g, px,0.92,pz,{seg:10,cast:false}); cup.scale.y=1.35;
+    cone(0.07,0.16, M(cols[i],{r:0.55}), g, px,1.05,pz,{seg:8,cast:false});
+  }
+  g.userData.label='🌷 Hollandse tulpen — voorgetoverd voor Kerstmis, in een pot op de stoep';
+  return g;
+}
+function makeKlompen(parent,x,z,ry,s=1){
+  const g=new THREE.Group(); g.position.set(x,0,z); g.rotation.y=ry; parent.add(g);
+  g.userData.label='🩴 Reuzenklompen — worden gevuld met pepernoten voor Sinterklaas';
+  const yellow=M(0xd9a441,{r:0.7}), dark=M(0x5d3b22,{r:0.85});
+  for(const sx of [-1,1]){
+    const k=new THREE.Group(); k.position.set(sx*0.38*s,0,0); k.scale.setScalar(s); g.add(k);
+    const body=sph(0.42, yellow, k, 0,0.3,0,{seg:16}); body.scale.set(0.78,0.58,1.55);
+    box(0.62,0.1,1.25, yellow, k, 0,0.1,0.05);
+    const toe=cone(0.24,0.62, yellow, k, 0,0.42,0.62,{seg:12}); toe.rotation.x=0.75; toe.scale.set(1,1,0.8);
+    const top=cyl(0.19,0.21,0.1, dark, k, 0,0.5,-0.12,{seg:14,cast:false}); top.scale.z=1.5;
+    box(0.66,0.09,0.06, M(0xc23030,{r:0.6}), k, 0,0.36,0.48,{cast:false});
+  }
+  return g;
+}
+function makeNlLamp(x,z,withLight=false){
+  const g=new THREE.Group(); g.position.set(x,0.02,z); g.rotation.y=rand(0,6.3);
+  g.userData.label='🏮 Grachtenlantaarn — vanavond branden ze extra vroeg';
+  nlWorld.add(g);
+  cyl(0.15,0.2,0.4, MAT.iron, g, 0,0.2,0);
+  cyl(0.06,0.09,3.0, M(0x1f4d3a,{r:0.45,m:0.35}), g, 0,1.85,0);
+  const glass=cyl(0.23,0.31,0.56, lampGlassMat, g, 0,3.55,0,{seg:4,ry:Math.PI/4,cast:false});
+  box(0.62,0.08,0.62, MAT.iron, g, 0,3.24,0,{cast:false});
+  cone(0.52,0.42, M(0x1f4d3a,{r:0.55,m:0.25}), g, 0,4.02,0,{seg:4,ry:Math.PI/4});
+  sph(0.1, MAT.snow, g, 0,4.26,0,{cast:false,seg:10});
+  const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:softCircleTex,color:0xffbe6e,transparent:true,opacity:0.6,depthWrite:false}));
+  glow.scale.set(2.7,2.7,1); glow.position.set(0,3.55,0); g.add(glow); lampGlows.push(glow.material);
+  if(withLight){
+    const pl=new THREE.PointLight(0xffbf72, 14, 16, 1.9); pl.position.set(0,3.55,0); g.add(pl);
+    lampGlows.push(pl);
+  }
+  return g;
+}
+function nlFlagString(ax,ay,az,bx,by,bz,n=11){
+  const a=new THREE.Vector3(ax,ay,az), b=new THREE.Vector3(bx,by,bz), pts=[];
+  const cols=[0xae1c28,0xf5f5f5,0x21468b,0xe8590c];
+  for(let i=0;i<=n;i++){
+    const p=a.clone().lerp(b,i/n); p.y-=Math.sin((i/n)*Math.PI)*0.55; pts.push(p);
+    if(i===0||i===n) continue;
+    const fl=box(0.56,0.42,0.03, M(cols[i%4],{r:0.9}), nlWorld, p.x,p.y-0.26,p.z,{cast:false});
+    fl.rotation.y=Math.atan2(-(bz-az), bx-ax);
+    fl.userData.phase=rand(0,6.3);
+    nlFlags.push(fl);
+  }
+  nlWorld.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({color:0x3a2a1a})));
+}
+
+/* --- the canal board: frosty paving, frozen gracht, bridge --- */
+{
+  const table = mesh(new THREE.CylinderGeometry(95, 98, 2, 64), M(0xffffff,{map:woodPlankTex, r:0.85}), nlWorld, 0,-2.4,0);
+  table.material.color.set(0x8a6a4c);
+  const plinth = cyl(1,1,1.5, M(0x24425a,{r:0.7}), nlWorld, 0,-1.05,0,{seg:64});
+  plinth.scale.set(35.6,1,24.6);
+  const trim = mesh(new THREE.TorusGeometry(1,0.09,10,90), MAT.brass, nlWorld, 0,-0.34,0,{rx:Math.PI/2, cast:false});
+  trim.scale.set(35.4,24.4,1);
+  const ground = cyl(1,1,0.85, M(0xffffff,{map:pavementTex, r:0.95}), nlWorld, 0,-0.42,0,{seg:72});
+  ground.scale.set(34.2,1,23.2);
+  const dotCols=[0xae1c28,0xf5f5f5,0x21468b,0xe8590c];
+  for(let i=0;i<46;i++){
+    const a=i/46*Math.PI*2;
+    sph(0.17, M(dotCols[i%4],{r:0.5}), nlWorld, Math.cos(a)*35.65, -1.02, Math.sin(a)*24.65, {cast:false});
+  }
+  const plaza = cyl(7.9, 8.15, 0.2, M(0xcbb59a,{r:0.9,map:pavementTex}), nlWorld, 0, 0.1, 0, {seg:48});
+  plaza.castShadow=false;
+  mesh(new THREE.TorusGeometry(7.9,0.13,8,56), M(0xe8590c,{r:0.65}), nlWorld, 0,0.2,0,{rx:Math.PI/2, cast:false});
+  for(const [x,z,w,d] of [[0,-14.5,3.2,17],[-18,0,21,3.2],[18,0,21,3.2],[0,8.4,3.2,2.4],[0,18.9,3.2,8.8]])
+    box(w,0.07,d, M(0xd8cfbc,{r:0.95,map:pavementTex}), nlWorld, x,0.05,z,{cast:false});
+  /* towpaths along both banks of the gracht */
+  for(const tz of [8.5,14.5]) box(54,0.07,1.7, M(0xe2d7c0,{r:0.95,map:pavementTex}), nlWorld, 0,0.05,tz,{cast:false});
+  /* the frozen canal itself */
+  const ice = box(56,0.34,4.4, M(0xffffff,{map:iceTex, r:0.16, m:0.12}), nlWorld, 0,0.06,11.5);
+  ice.castShadow=false;
+  for(const bz of [9.05,13.95]){
+    box(56,0.32,0.55, MAT.snow, nlWorld, 0,0.14,bz,{cast:false});
+    box(56,0.16,0.28, MAT.woodDark, nlWorld, 0,0.18,bz+(bz<11.5?0.38:-0.38),{cast:false});
+  }
+  /* iron railing along the north bank, gap at the bridge */
+  const railMat=M(0x1f4d3a,{r:0.45,m:0.4});
+  for(const [x0,x1] of [[-27,-2.6],[2.6,27]]){
+    const len=x1-x0, cx=(x0+x1)/2;
+    box(len,0.09,0.09, railMat, nlWorld, cx,1.04,8.95,{cast:false});
+    box(len,0.06,0.06, railMat, nlWorld, cx,0.58,8.95,{cast:false});
+    for(let x=x0;x<=x1+0.01;x+=1.8) cyl(0.045,0.055,1.0, railMat, nlWorld, x,0.52,8.95,{seg:8,cast:false});
+  }
+  /* frost sparkles, kept off the ice */
+  const n=260, pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){
+    let x,z; do{ x=rand(-33,33); z=rand(-22,22); }while((x/33)**2+(z/22)**2>1 || (z>8.8&&z<14.2));
+    pos[i*3]=x; pos[i*3+1]=0.08; pos[i*3+2]=z;
+  }
+  const sg=new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  nlWorld.add(new THREE.Points(sg, new THREE.PointsMaterial({map:softCircleTex,color:0xffffff,size:0.3,transparent:true,opacity:0.7,depthWrite:false})));
+  /* low polder horizon along the north edge + a tiny far mill */
+  for(const [x,z,r,h,c] of [[-24,-19.5,8,2.4,0x39505e],[-10,-21,10,3.0,0x33475c],[5,-21,11,2.6,0x3d5266],[19,-20,9,3.2,0x364a5e],[30,-12,7,2.2,0x39505e]]){
+    const mt=cone(r,h,M(c,{r:1}),nlWorld,x,h/2-0.2,z,{seg:6,ry:rand(0,3),cast:false});
+    mt.scale.z=0.42;
+  }
+  {
+    const fm=new THREE.Group(); fm.position.set(29.5,0,-13.5); fm.rotation.y=0.7; nlWorld.add(fm);
+    cyl(0.7,1.15,3.4, M(0x33475c,{r:1}), fm, 0,1.7,0,{seg:8,cast:false});
+    cone(0.85,1.1, M(0x2a3a4c,{r:1}), fm, 0,3.9,0,{seg:8,cast:false});
+    for(let i=0;i<4;i++){
+      const bl=box(0.3,2.6,0.08, M(0x2a3a4c,{r:1}), fm, 0,3.6,0.75,{cast:false});
+      bl.rotation.z=i*Math.PI/2+0.4;
+      bl.position.x+=Math.cos(i*Math.PI/2+0.4+Math.PI/2)*0; // keep centred on the hub
+    }
+  }
+}
+
+/* --- the little wooden bridge over the gracht --- */
+{
+  const br=new THREE.Group(); br.position.set(0,0,11.5);
+  br.userData.label='🌉 De brug over de gracht — pas op, het is glad!';
+  nlWorld.add(br);
+  const deck=M(0x8a6a44,{r:0.85});
+  box(3.4,0.18,2.6, deck, br, 0,0.95,0);
+  box(3.4,0.14,1.4, MAT.snow, br, 0,1.06,0,{cast:false});
+  const dn=box(3.4,0.18,2.4, deck, br, 0,0.74,-2.05); dn.rotation.x=-0.28;
+  const ds=box(3.4,0.18,2.4, deck, br, 0,0.74, 2.05); ds.rotation.x= 0.28;
+  for(const px of [-1.45,1.45]) for(const pz of [-1.7,1.7]) cyl(0.11,0.13,1.0, MAT.woodDark, br, px,0.45,pz);
+  for(const sx of [-1.55,1.55]){
+    for(const pz of [-2.3,-1.15,0,1.15,2.3]){
+      const baseY = Math.abs(pz)<1.3? 1.04 : 0.72;
+      const post=cyl(0.055,0.065,0.95, M(0x1f4d3a,{r:0.5,m:0.3}), br, sx,baseY+0.42,pz,{seg:8});
+      sph(0.09, MAT.snow, br, sx,baseY+0.92,pz,{cast:false,seg:8});
+    }
+    box(0.09,0.09,2.7, M(0x1f4d3a,{r:0.5,m:0.3}), br, sx,1.98,0,{cast:false});
+    const rn=box(0.09,0.09,2.5, M(0x1f4d3a,{r:0.5,m:0.3}), br, sx,1.68,-2.0,{cast:false}); rn.rotation.x=-0.28;
+    const rs=box(0.09,0.09,2.5, M(0x1f4d3a,{r:0.5,m:0.3}), br, sx,1.68, 2.0,{cast:false}); rs.rotation.x= 0.28;
+    stringLights(br,[new THREE.Vector3(sx,1.92,-2.3), new THREE.Vector3(sx,1.72,0), new THREE.Vector3(sx,1.92,2.3)]);
+  }
+}
+makeNlLamp(-6,-6,true); makeNlLamp(6,-6); makeNlLamp(6,6); makeNlLamp(-6,6,true);
+makeNlLamp(-10,8.9,true); makeNlLamp(10,8.9); makeNlLamp(-20,8.9); makeNlLamp(20,8.9,true);
+makeNlLamp(-2.2,8.75); makeNlLamp(2.2,8.75,true); makeNlLamp(-2.2,14.25); makeNlLamp(2.2,14.25);
+makeNlLamp(0,-10.5,true);
+
+/* --- Dutch canal houses with stepped gables (trapgevel) --- */
+function makeNlHouse(opts={}){
+  const { w=4.2, d=4.8, h=4.8, roofH=1.8, tint=0xffffff, accent=0x1f5c3a,
+          sign=null, sub=null, label=null, chimney=true } = opts;
+  const g = new THREE.Group();
+  const wallMat = M(tint,{map:brickTex, r:0.9});
+  const accMat = M(accent,{r:0.65});
+  const step = roofH/3, tread = w/6;
+  const s = new THREE.Shape();
+  s.moveTo(-w/2,0); s.lineTo(w/2,0); s.lineTo(w/2,h);
+  s.lineTo(w/2,h+step); s.lineTo(w/3,h+step); s.lineTo(w/3,h+2*step); s.lineTo(w/6,h+2*step);
+  s.lineTo(w/6,h+roofH); s.lineTo(-w/6,h+roofH);
+  s.lineTo(-w/6,h+2*step); s.lineTo(-w/3,h+2*step); s.lineTo(-w/3,h+step); s.lineTo(-w/2,h+step); s.lineTo(-w/2,h);
+  s.closePath();
+  const bodyGeo = new THREE.ExtrudeGeometry(s,{depth:d, bevelEnabled:false});
+  bodyGeo.translate(0,0,-d/2);
+  mesh(bodyGeo, wallMat, g, 0,0,0);
+  /* snow on every gable tread */
+  for(const [cx,cy,cw] of [[5*w/12,h+step,tread],[w/4,h+2*step,tread],[-5*w/12,h+step,tread],[-w/4,h+2*step,tread],[0,h+roofH,w/3]])
+    box(cw+0.12,0.13,d*0.42, MAT.snow, g, cx,cy+0.07,d/2-d*0.21,{cast:false});
+  /* cream quoins + eaves band on the front */
+  for(const sx of [-1,1]) box(0.26,h,0.07, MAT.cream, g, sx*(w/2-0.14),h/2,d/2+0.02,{cast:false});
+  box(w,0.2,0.08, MAT.cream, g, 0,h-0.12,d/2+0.02,{cast:false});
+  /* hoist beam (hijsbalk) with hook under the gable top — for the furniture lift */
+  box(0.18,0.2,1.35, MAT.woodDark, g, 0,h+roofH-0.22,d/2+0.45);
+  cyl(0.03,0.03,0.45, MAT.iron, g, 0,h+roofH-0.5,d/2+1.0,{seg:6,cast:false});
+  mesh(new THREE.TorusGeometry(0.15,0.04,8,16,Math.PI*1.35), MAT.iron, g, 0,h+roofH-0.82,d/2+1.0,{cast:false});
+  /* gable stone */
+  mesh(new THREE.CircleGeometry(0.32,20), MAT.cream, g, 0,h+roofH*0.8,d/2+0.05,{cast:false});
+  sph(0.11, M(0xe8590c,{r:0.5}), g, 0,h+roofH*0.8,d/2+0.09,{cast:false,seg:10});
+  /* raised door on a stoep, offset to one side as on the canals */
+  const doorG=new THREE.Group(); doorG.position.set(-w*0.24,0,d/2); g.add(doorG);
+  box(1.55,0.16,0.55, M(0x8b9094,{r:0.9}), doorG, 0,0.08,0.42);
+  box(1.45,0.17,0.5, M(0x9aa0a4,{r:0.9}), doorG, 0,0.26,0.26);
+  box(1.5,0.14,0.75, M(0x8b9094,{r:0.9}), doorG, 0,0.43,0.3);
+  box(1.18,2.42,0.14, MAT.cream, doorG, 0,1.68,0.03);
+  box(0.94,2.24,0.18, accMat, doorG, 0,1.6,0.06);
+  box(0.42,0.6,0.06, winSoft, doorG, 0,2.12,0.16,{cast:false});
+  sph(0.07, MAT.brass, doorG, 0.32,1.5,0.18,{cast:false,seg:10});
+  const wr=makeWreath(0.27); wr.position.set(0,1.72,0.22); doorG.add(wr);
+  box(0.07,0.07,0.45, MAT.iron, doorG, 0.92,2.45,0.2,{cast:false});
+  sph(0.13, lampGlassMat, doorG, 0.92,2.28,0.4,{cast:false,seg:10});
+  stringLights(doorG,[new THREE.Vector3(-0.72,2.68,0.24), new THREE.Vector3(0,2.48,0.3), new THREE.Vector3(0.72,2.68,0.24)]);
+  /* tall sash windows on every floor */
+  function nlWin(x,y,z,ry,ww=0.92,hh=1.5){
+    const win=makeWindow(ww,hh,null,accent);
+    win.position.set(x,y,z); win.rotation.y=ry; g.add(win);
+    return win;
+  }
+  nlWin(w*0.24,1.62,d/2+0.06,0,0.95,1.65);
+  nlWin(-w*0.24,3.2,d/2+0.06,0);
+  nlWin(w*0.24,3.2,d/2+0.06,0);
+  if(!sign && h>4.6) nlWin(0,h-0.95,d/2+0.06,0,0.72,1.0);
+  nlWin(0,h+roofH*0.38,d/2+0.06,0,0.62,0.78);
+  for(const sx of [-1,1]){
+    nlWin(sx*(w/2+0.06),3.0,0,sx*Math.PI/2,0.85,1.4);
+    nlWin(sx*(w/2+0.06),1.55,-d*0.18,sx*Math.PI/2,0.8,1.3);
+    nlWin(sx*w*0.24,3.0,-d/2-0.06,Math.PI,0.85,1.35);
+  }
+  nlWin(w*0.24,1.55,-d/2-0.06,Math.PI,0.85,1.35);
+  stringLights(g,[ new THREE.Vector3(-w/2-0.15,h-0.38,d/2+0.28),
+                    new THREE.Vector3(0,h-0.72,d/2+0.34),
+                    new THREE.Vector3(w/2+0.15,h-0.38,d/2+0.28) ]);
+  if(chimney){
+    const cx=w*0.25, cy=h+2*step;
+    box(0.62,1.6,0.62, M(0x9c4a3a,{map:brickTex,r:0.9}), g, cx,cy+0.65,-d*0.14);
+    box(0.8,0.16,0.8, MAT.snow, g, cx,cy+1.48,-d*0.14,{cast:false});
+    const tip=new THREE.Object3D(); tip.position.set(cx,cy+1.62,-d*0.14); g.add(tip);
+    nlSmokeEmitters.push({obj:tip, strength:rand(0.7,1.1)});
+  }
+  bush(g, w/2-0.6, d/2+0.55, rand(0.5,0.68));
+  makeTulipPot(g, -w*0.24-1.0, d/2+0.5, 0.9);
+  if(sign){
+    const sgn = mesh(new THREE.PlaneGeometry(2.95,0.82),
+      new THREE.MeshStandardMaterial({map:signTexture(sign, sub, '#173a5e', '#ffe9b8'), roughness:0.7}),
+      g, 0, h-1.05, d/2+0.13);
+    box(3.1,0.95,0.08, MAT.woodDark, g, 0,h-1.05,d/2+0.06);
+  }
+  if(label) g.userData.label = label;
+  return g;
+}
+const nlSpecs=[
+  { p:[-15.5,-11],  tint:0xffffff, accent:0x1f5c3a, label:'🏠 Het Kaashuis — jonge en oude kaas, sinds 1898' },
+  { p:[-8,-14.5],   tint:0xe8c9a8, accent:0x21468b, sign:'BAKKERIJ', sub:'OLIEBOLLEN · ROGGEBROOD', label:'🍞 De bakkerij — oliebollen bij de vleet vanavond' },
+  { p:[-1,-15.5],   tint:0xbfae9d, accent:0x7a3b2e, label:'🏠 Familie Van Dijk — drie generaties schaatsen in de gang' },
+  { p:[7,-15],      tint:0xf3e2c8, accent:0x1f5c3a, sign:'BLOEMIST', sub:'TULPEN · KERSTGROEN', label:'🌷 De bloemist — tulpen voor op de kersttafel' },
+  { p:[14.5,-11.5], tint:0xd8b89a, accent:0x8a2f26, label:'🏠 De familie Bakker — warme chocolademelk om vier uur' },
+  { p:[19.5,3.5],   tint:0xffffff, accent:0xe8590c, label:'🏠 Huis Anker — de schaatsen hangen al aan de deur' },
+  { p:[-19,-4.5],   tint:0xcbb59a, accent:0x7a3b2e, label:'🏠 Weduwe Jansen — voert elke eend op de gracht' },
+  { p:[-19.5,4.5],  tint:0xe8d3ae, accent:0x21468b, sign:'SPEELGOED', sub:'POPPEN · TREINEN', label:'🧸 De speelgoedwinkel — klompen in alle maten' },
+  { p:[-16,17.5],   tint:0xf0dcc0, accent:0x1f5c3a, label:'🏠 Familie Smit — uitzicht over de gracht, elke ochtend' },
+  { p:[-8,18.5],    tint:0xffffff, accent:0x21468b, sign:'CAFÉ DE ZON', sub:'WARME CHOCOLADE', label:'☕ Café De Zon — erwtensoep en schaatsen slijpen' },
+  { p:[8.5,18.5],   tint:0xe3cdb2, accent:0x8a2f26, label:'🏠 Het gezin Vermeulen — Sinterklaas logeert aan het eind van de straat' },
+  { p:[16,17],      tint:0xd8b89a, accent:0xe8590c, label:'🏠 Huis Oranje — de vlag gaat uit zodra het ijs draagt' },
+];
+for(const s of nlSpecs){
+  const hs = makeNlHouse({ w:rand(3.7,4.5), d:rand(4.4,5.1), h:rand(4.4,5.4), roofH:rand(1.5,2.0),
+    tint:s.tint, accent:s.accent, sign:s.sign, sub:s.sub, label:s.label, chimney:Math.random()<0.75 });
+  hs.position.set(s.p[0], 0.03, s.p[1]);
+  hs.rotation.y = Math.atan2(-s.p[0], -s.p[1]) + rand(-0.05,0.05);
+  nlWorld.add(hs);
+  if(Math.random()<0.5) gift(hs, rand(-1.2,1.2), 0, 3.1, rand(0.38,0.55), pick([0xe8590c,0x21468b,0x1f5c3a,0xc99a3f]));
+}
+
+/* --- De Grote Kerk, with its clock tower and bell --- */
+{
+  const ch3=new THREE.Group();
+  ch3.userData.label='⛪ De Grote Kerk — Kerstnachtdienst om 23.00 uur, kom op tijd';
+  ch3.userData.action='church';
+  const brick=M(0xe8d8c0,{map:brickTex, r:0.9}), cream=M(0xf3ecd9,{r:0.8});
+  const slate=M(0x33424e,{r:0.8});
+  box(5.4,4.6,9.5, brick, ch3, 0,2.3,0);
+  const gShape=new THREE.Shape(); gShape.moveTo(-2.95,4.6); gShape.lineTo(2.95,4.6); gShape.lineTo(0,7.2); gShape.closePath();
+  const gg=new THREE.ExtrudeGeometry(gShape,{depth:9.9,bevelEnabled:false}); gg.translate(0,0,-4.95);
+  mesh(gg, brick, ch3, 0,0,0);
+  const ang=Math.atan2(2.6,3.1);
+  for(const s of [-1,1]){
+    const p=box(4.3,0.16,10.5, slate, ch3, s*1.62,5.95,0); p.rotation.z=-s*ang;
+    const sn=box(3.4,0.13,10.0, MAT.snow, ch3, s*1.42,6.1,0); sn.rotation.z=-s*ang;
+  }
+  const stained3=new THREE.MeshStandardMaterial({color:0x554466, emissive:0x8a5adf, emissiveIntensity:0.9, roughness:0.35});
+  for(const sx of [-1,1]) for(let i=0;i<3;i++){
+    const z=-2.9+i*2.9;
+    box(1.18,2.95,0.1, cream, ch3, sx*2.73,2.65,z,{cast:false, ry:0}).rotation.y=sx*Math.PI/2;
+    box(0.94,2.6,0.14, stained3, ch3, sx*2.76,2.6,z,{cast:false}).rotation.y=sx*Math.PI/2;
+    const arch=mesh(new THREE.CircleGeometry(0.47,18,0,Math.PI), stained3, ch3, sx*2.77,3.9,z,{cast:false});
+    arch.rotation.y=sx*Math.PI/2;
+    box(0.09,2.6,0.17, cream, ch3, sx*2.79,2.6,z,{cast:false}).rotation.y=sx*Math.PI/2;
+    box(0.94,0.09,0.17, cream, ch3, sx*2.79,2.6,z,{cast:false}).rotation.y=sx*Math.PI/2;
+  }
+  const tower=new THREE.Group(); tower.position.set(0,0,5.3); ch3.add(tower);
+  box(2.8,9.5,2.8, brick, tower, 0,4.75,0);
+  box(3.15,0.35,3.15, cream, tower, 0,9.6,0);
+  box(3.15,0.25,3.15, cream, tower, 0,0.45,0);
+  mesh(new THREE.CircleGeometry(0.88,28), cream, tower, 0,8.15,1.42,{cast:false});
+  mesh(new THREE.TorusGeometry(0.9,0.09,8,28), M(0x2b2e33,{r:0.5}), tower, 0,8.15,1.43,{cast:false});
+  const h1=box(0.09,0.62,0.04, M(0x2b2e33,{r:0.5}), tower, -0.15,8.32,1.48,{cast:false}); h1.rotation.z=0.75;
+  const h2=box(0.09,0.5,0.04, M(0x2b2e33,{r:0.5}), tower, 0.18,8.02,1.48,{cast:false}); h2.rotation.z=-2.1;
+  sph(0.12, M(0x2b2e33,{r:0.5}), tower, 0,8.15,1.5,{cast:false,seg:10});
+  for(const sx of [-1,1]){
+    box(0.72,1.7,0.12, M(0x241a12,{r:0.9}), tower, sx*0.66,6.55,1.42,{cast:false});
+    const at=mesh(new THREE.CircleGeometry(0.36,16,0,Math.PI), M(0x241a12,{r:0.9}), tower, sx*0.66,7.4,1.42,{cast:false});
+  }
+  nlBellPivot=new THREE.Group(); nlBellPivot.position.set(0,7.35,1.5); tower.add(nlBellPivot);
+  box(1.7,0.16,0.16, MAT.woodDark, nlBellPivot, 0,0,0,{cast:false});
+  cyl(0.17,0.46,0.72, M(0xc99a3f,{r:0.35,m:0.85}), nlBellPivot, 0,-0.5,0,{seg:16});
+  sph(0.11, M(0x5d3b22,{r:0.6}), nlBellPivot, 0,-0.9,0,{cast:false,seg:10});
+  cone(2.05,4.3, M(0x24443c,{r:0.7}), tower, 0,11.85,0,{seg:8, ry:Math.PI/8});
+  sph(0.27, MAT.brass, tower, 0,14.15,0,{seg:14,cast:false});
+  cyl(0.04,0.04,1.0, MAT.brass, tower, 0,14.65,0,{seg:8,cast:false});
+  const vane=mesh(new THREE.PlaneGeometry(0.85,0.5), new THREE.MeshStandardMaterial({map:flagTex, side:THREE.DoubleSide, roughness:0.8}), tower, 0.45,14.85,0,{cast:false});
+  box(1.5,2.7,0.16, M(0x5d3b22,{r:0.8}), tower, 0,1.35,1.42);
+  mesh(new THREE.TorusGeometry(0.75,0.1,8,20,Math.PI), cream, tower, 0,2.7,1.44,{cast:false});
+  const wr=makeWreath(0.42); wr.position.set(0,1.95,1.58); tower.add(wr);
+  box(2.3,0.18,1.0, M(0x8b9094,{r:0.9}), tower, 0,0.09,1.85);
+  stringLights(ch3,[new THREE.Vector3(-2.5,4.3,6.78), new THREE.Vector3(0,3.9,6.85), new THREE.Vector3(2.5,4.3,6.78)]);
+  makeKlompen(ch3,-2.1,7.3,0.3,0.85);
+  makeKlompen(ch3, 2.1,7.3,-0.3,0.85);
+  ch3.position.set(23.8,0.03,-10);
+  ch3.rotation.y = Math.atan2(-23.8,10);
+  nlWorld.add(ch3);
+}
+
+/* --- the windmill, Molen De Windhond, sails turning --- */
+let nlMillFlag=null;
+function makeWindmill(x,z,ry){
+  const g=new THREE.Group(); g.position.set(x,0.03,z); g.rotation.y=ry;
+  g.userData.label='🌬 Molen De Windhond — de wieken draaien, het meel is fijn';
+  g.userData.action='windmill';
+  nlWorld.add(g);
+  cyl(2.5,3.0,2.6, M(0xbfae9d,{map:brickTex,r:0.9}), g, 0,1.3,0,{seg:8});
+  cyl(1.55,2.45,4.6, M(0x74603e,{r:1}), g, 0,4.9,0,{seg:8});
+  cyl(2.3,2.42,0.2, MAT.woodDark, g, 0,3.3,0,{seg:8,cast:false});
+  cyl(1.82,1.94,0.2, MAT.woodDark, g, 0,6.2,0,{seg:8,cast:false});
+  cyl(3.3,3.3,0.16, MAT.woodDark, g, 0,3.35,0,{seg:8});
+  for(let i=0;i<8;i++){
+    const a=i/8*Math.PI*2+Math.PI/8;
+    cyl(0.05,0.06,0.95, MAT.woodDark, g, Math.cos(a)*3.12,3.9,Math.sin(a)*3.12,{seg:8,cast:false});
+  }
+  mesh(new THREE.TorusGeometry(3.12,0.05,8,40), MAT.woodDark, g, 0,4.36,0,{rx:Math.PI/2,cast:false});
+  const cap=sph(1.9, M(0x5d4a33,{r:0.95}), g, 0,7.35,0,{seg:10}); cap.scale.set(1,0.82,1.28);
+  box(1.3,2.2,0.14, M(0x1f5c3a,{r:0.7}), g, 0,1.1,2.68);
+  sph(0.07, MAT.brass, g, 0.42,1.1,2.78,{cast:false,seg:8});
+  box(0.85,1.05,0.12, winWarm, g, 0,4.55,2.14,{cast:false});
+  box(0.7,0.9,0.12, winSoft, g, -1.44,5.4,1.44,{cast:false}).rotation.y=-Math.PI/4;
+  box(0.7,0.9,0.12, winWarm, g, 1.44,5.4,1.44,{cast:false}).rotation.y=Math.PI/4;
+  /* the sails */
+  windmillPivot=new THREE.Group(); windmillPivot.position.set(0,7.15,2.1); g.add(windmillPivot);
+  cyl(0.44,0.44,0.75, MAT.iron, windmillPivot, 0,0,0.1,{rx:Math.PI/2,seg:16});
+  sph(0.26, MAT.brass, windmillPivot, 0,0,0.55,{seg:14,cast:false});
+  for(let i=0;i<4;i++){
+    const blade=new THREE.Group(); blade.rotation.z=Math.PI/4+i*Math.PI/2; windmillPivot.add(blade);
+    box(0.2,6.2,0.2, MAT.woodDark, blade, 0,2.5,0);
+    box(0.09,3.9,0.07, MAT.woodMid, blade, 0.3,3.55,0.1,{cast:false});
+    box(0.09,3.9,0.07, MAT.woodMid, blade, 1.08,3.55,0.1,{cast:false});
+    for(let j=0;j<6;j++) box(0.9,0.08,0.06, MAT.woodMid, blade, 0.69,1.8+j*0.7,0.11,{cast:false});
+    box(0.82,1.6,0.04, MAT.cream, blade, 0.69,4.5,0.13,{cast:false});
+  }
+  windmillPivot.rotation.z=0.4;
+  /* tail pole with its little wheel, down the back */
+  const tail=box(0.18,0.18,4.6, MAT.woodDark, g, 0,5.7,-3.3); tail.rotation.x=0.5;
+  mesh(new THREE.TorusGeometry(0.55,0.09,8,20), MAT.woodDark, g, 0,4.35,-5.15,{ry:Math.PI/2});
+  cyl(0.05,0.05,1.7, MAT.iron, g, 0,8.75,-0.7,{seg:8,cast:false});
+  nlMillFlag=mesh(new THREE.PlaneGeometry(1.55,0.95), new THREE.MeshStandardMaterial({map:flagTex, side:THREE.DoubleSide, roughness:0.85}), g, 0.82,9.2,-0.7,{cast:false});
+  return g;
+}
+makeWindmill(-26.5,-7,0.85);
+
+/* --- the Pakjesboot, frozen into the gracht with Sinterklaas aboard --- */
+{
+  boatGroup=new THREE.Group(); boatGroup.position.set(-9.5,0.22,11.5);
+  boatBaseY=0.22;
+  boatGroup.userData.label='🚢 De Pakjesboot — Sinterklaas is in de stad!';
+  boatGroup.userData.action='boat';
+  nlWorld.add(boatGroup);
+  const hs=new THREE.Shape();
+  hs.moveTo(-4.7,1.35); hs.lineTo(3.1,1.35); hs.lineTo(4.9,0.65); hs.lineTo(3.7,0.08); hs.lineTo(-3.9,0.08); hs.lineTo(-4.7,0.55); hs.closePath();
+  const hullGeo=new THREE.ExtrudeGeometry(hs,{depth:2.5, bevelEnabled:false}); hullGeo.translate(0,0,-1.25);
+  mesh(hullGeo, M(0x1e3a2e,{r:0.55}), boatGroup, 0,0,0);
+  box(8.7,0.28,2.58, M(0xe8590c,{r:0.55}), boatGroup, -0.25,1.06,0,{cast:false});
+  box(8.5,0.14,2.3, MAT.woodMid, boatGroup, -0.2,1.42,0);
+  for(const sz of [-1.18,1.18]) box(8.5,0.1,0.16, MAT.snow, boatGroup, -0.2,1.52,sz,{cast:false});
+  box(3.4,1.5,2.0, MAT.cream, boatGroup, -1.3,2.25,0);
+  box(3.7,0.18,2.3, M(0x33424e,{r:0.7}), boatGroup, -1.3,3.08,0);
+  box(3.7,0.12,2.3, MAT.snow, boatGroup, -1.3,3.2,0,{cast:false});
+  for(const wx of [-2.3,-1.3,-0.3]) for(const sz of [-1.03,1.03])
+    box(0.68,0.68,0.08, winWarm, boatGroup, wx,2.12,sz,{cast:false});
+  box(0.1,0.75,1.0, winWarm, boatGroup, 0.43,2.3,0,{cast:false});
+  mesh(new THREE.PlaneGeometry(3.1,0.62), new THREE.MeshStandardMaterial({map:signTexture('PAKJESBOOT',null,'#7a2721','#ffe9b8'), roughness:0.7}),
+    boatGroup, -1.3,2.78,1.27,{cast:false});
+  cyl(0.34,0.44,1.6, MAT.iron, boatGroup, -3.6,2.25,0,{seg:16});
+  cyl(0.4,0.4,0.34, M(0xb83a48,{r:0.55}), boatGroup, -3.6,2.92,0,{seg:16,cast:false});
+  const tip=new THREE.Object3D(); tip.position.set(-3.6,3.2,0); boatGroup.add(tip);
+  nlSmokeEmitters.push({obj:tip, strength:1.25});
+  cyl(0.06,0.09,2.7, MAT.woodDark, boatGroup, 3.85,2.8,0,{seg:10});
+  const bflag=mesh(new THREE.PlaneGeometry(1.35,0.85), new THREE.MeshStandardMaterial({map:flagTex, side:THREE.DoubleSide, roughness:0.85}), boatGroup, 4.6,3.75,0,{cast:false});
+  bflag.userData.phase=1.3; nlFlags.push(bflag);
+  stringLights(boatGroup,[new THREE.Vector3(-3.4,3.1,1.2), new THREE.Vector3(-1.3,2.95,1.28), new THREE.Vector3(1.2,3.1,1.2)]);
+  gift(boatGroup,2.1,1.49,0.55,0.7,0xe8590c);
+  gift(boatGroup,2.95,1.49,0.78,0.55,0x21468b);
+  const sackB=sph(0.55, M(0x8a6b45,{r:0.95}), boatGroup, -4.15,1.9,0.55,{seg:14}); sackB.scale.y=1.15;
+  /* Sinterklaas on the foredeck, waving to the children on the bridge */
+  sintGroup=new THREE.Group(); sintGroup.position.set(2.35,1.49,-0.6); sintGroup.rotation.y=0.65;
+  sintBaseY=1.49;
+  sintGroup.userData.label='🎩 Sinterklaas — hij strooit pepernoten vanaf de brug';
+  sintGroup.userData.action='sint';
+  boatGroup.add(sintGroup);
+  const sintFig=makeFigure(0xb0341f,0xf3e5c0,0,0,0,{armUp:true});
+  sintFig.scale.setScalar(1.15); sintGroup.add(sintFig);
+  const beard=cone(0.3,0.6, MAT.cream, sintFig, 0,1.42,0.24,{rx:Math.PI, seg:14}); beard.scale.z=0.55;
+  mesh(new THREE.TorusGeometry(0.41,0.09,8,20), M(0x2b2e33,{r:0.5}), sintFig, 0,1.05,0,{rx:Math.PI/2});
+  box(0.2,0.16,0.06, MAT.brass, sintFig, 0,1.05,0.43,{cast:false});
+  cone(0.34,0.82, M(0xf3e5c0,{r:0.7}), sintFig, 0,2.42,0,{seg:14});
+  cyl(0.3,0.35,0.15, MAT.brass, sintFig, 0,2.1,0,{seg:14,cast:false});
+  box(0.09,0.42,0.04, MAT.brass, sintFig, 0,2.5,0.31,{cast:false});
+  box(0.27,0.09,0.04, MAT.brass, sintFig, 0,2.5,0.31,{cast:false});
+  const staf=cyl(0.035,0.045,2.5, MAT.woodDark, sintFig, 0.58,1.45,0.3,{seg:8}); staf.rotation.z=-0.1;
+  mesh(new THREE.TorusGeometry(0.19,0.05,8,18,Math.PI*1.25), MAT.brass, sintFig, 0.72,2.78,0.3,{cast:false});
+  /* two Pieten handing out pepernoten */
+  function piet(x,z,ry,coat,hatCol,featherCol){
+    const wrap=new THREE.Group(); wrap.position.set(x,1.49,z); wrap.rotation.y=ry;
+    wrap.userData.label='🎁 De Pieten — strooien pepernoten voor alle kinderen';
+    boatGroup.add(wrap);
+    const pf=makeFigure(coat,hatCol,0,0,0,{sack:true}); pf.scale.setScalar(0.92); wrap.add(pf);
+    const fe=cone(0.09,0.52, M(featherCol,{r:0.6}), pf, 0.2,2.38,-0.05,{seg:8,cast:false}); fe.rotation.z=-0.55;
+    return wrap;
+  }
+  piet(1.15,0.72,0.35, 0xe8590c,0x21468b,0x54d1a5);
+  piet(1.1,-0.78,0.2, 0x21468b,0xe8590c,0xe75480);
+}
+
+/* --- skaters practising on the ice, east of the bridge --- */
+function canalSkater(cx,lane,range,speed,phase,coat,hatCol,kid=false){
+  const pivot=new THREE.Group(); pivot.position.set(cx,0.3,11.5+lane); nlWorld.add(pivot);
+  const fig=makeFigure(coat,hatCol,0,0,0, phase>4.5?{armUp:true}:{});
+  if(kid) fig.scale.setScalar(0.62);
+  fig.rotation.x=0.14;
+  pivot.add(fig);
+  for(const sz of [-0.17,0.17]) box(0.55,0.05,0.09, MAT.steel, pivot, 0,0.03,sz,{cast:false});
+  pivot.userData.label='⛸ Schaatsen op de gracht — oefenen voor de Elfstedentocht';
+  nlSkaters.push({pivot, t:phase, speed, range, cx, cz:11.5+lane, phase});
+}
+canalSkater(17,-1.15,5.5,0.50,0.8, 0xb0341f,0x21468b);
+canalSkater(16, 1.05,6.0,0.45,3.4, 0x21468b,0xe8590c);
+canalSkater(8, -0.25,3.4,0.72,5.3, 0x1f5c3a,0xb0341f,true);
+canalSkater(20, 0.35,3.0,0.38,2.1, 0xe8590c,0x1f5c3a);
+
+/* --- the town kerstboom on the plein --- */
+{
+  nlTreeGroup=makePine(1.5,true);
+  nlTreeGroup.position.set(-4.3,0.2,-2.9);
+  nlTreeGroup.userData.label='🎄 De kerstboom van het plein — drie kleuren ballen, één ster';
+  nlTreeGroup.userData.action='nltree';
+  nlWorld.add(nlTreeGroup);
+  const star3=makeStarMesh(0.55, M(0xffc94d,{e:0xffb84d, ei:2.4, r:0.3, m:0.4}));
+  star3.position.set(0,6.62,0); nlTreeGroup.add(star3);
+  const glow3=new THREE.Sprite(new THREE.SpriteMaterial({map:softCircleTex,color:0xffdf8a,transparent:true,opacity:0.7,depthWrite:false}));
+  glow3.scale.set(3.6,3.6,1); glow3.position.set(0,6.62,0); nlTreeGroup.add(glow3);
+  for(const [r,y] of [[2.0,2.1],[1.45,3.3],[0.95,4.5]])
+    mesh(new THREE.TorusGeometry(r,0.055,8,36), M(0xe8590c,{e:0x7a3005, ei:0.7, r:0.5}), nlTreeGroup, 0,y,0,{rx:Math.PI/2, cast:false});
+  gift(nlTreeGroup, 1.8,0,1.3, 0.72, 0xe8590c);
+  gift(nlTreeGroup,-1.6,0,1.5, 0.55, 0x21468b);
+  gift(nlTreeGroup, 0.4,0,2.4, 0.5, 0xae1c28);
+}
+/* carollers by the tree with their songbooks */
+{
+  nlCarolers=new THREE.Group(); nlCarolers.position.set(-0.9,0.2,2.6); nlCarolers.rotation.y=2.9;
+  nlCarolers.userData.label='🎶 Het kerstkoor — zingt “Midden in de winternacht”';
+  nlWorld.add(nlCarolers);
+  const k1=makeFigure(0x21468b,0xe8590c,-1.05,0,0.3,{book:true});
+  const k2=makeFigure(0xb0341f,0x1f5c3a,0,0,0.05,{book:true});
+  const k3=makeFigure(0x1f5c3a,0xf2e3c2,1.05,0,-0.25,{book:true});
+  nlCarolers.add(k1,k2,k3);
+}
+
+/* --- de kerststal (nativity stable) at the church corner of the plein --- */
+{
+  const ks=new THREE.Group();
+  ks.userData.label='✨ De kerststal — Maria, Jozef en de schaapjes van klei';
+  ks.userData.action='kerststal';
+  const wood=M(0x7a4b26,{r:0.85}), straw=M(0xd9b978,{r:1});
+  box(4.4,0.3,2.8, wood, ks, 0,0.15,0);
+  box(4.0,0.12,2.4, straw, ks, 0,0.36,0,{cast:false});
+  for(const sx of [-1,1]) for(const sz of [-1,1]) cyl(0.09,0.11,2.1, MAT.woodDark, ks, sx*1.85,1.35,sz*1.05,{seg:10});
+  for(const s of [-1,1]){
+    const rp=box(4.6,0.09,1.9, M(0x9a7a44,{r:0.95}), ks, 0,2.52,s*0.78); rp.rotation.x=s*0.5;
+    const sn=box(4.6,0.07,1.7, MAT.snow, ks, 0,2.62,s*0.72,{cast:false}); sn.rotation.x=s*0.5;
+  }
+  cyl(0.09,0.09,4.7, MAT.woodDark, ks, 0,2.82,0,{rz:Math.PI/2,seg:10});
+  box(1.2,0.28,0.5, M(0x8a5a33,{r:0.85}), ks, 0,0.55,0.2);
+  const baby=sph(0.16, M(0xf2c9a4,{r:0.6}), ks, -0.2,0.72,0.2,{seg:12}); baby.scale.set(1.3,0.75,1);
+  sph(0.1, M(0xf2c9a4,{r:0.6}), ks, 0.12,0.74,0.2,{seg:12});
+  const mary=makeFigure(0x2e5fa3,0xe8d29a,0,0,0);
+  mary.position.set(-1.25,0.42,0.4); mary.rotation.y=Math.PI/2; mary.scale.setScalar(0.9); ks.add(mary);
+  const joseph=makeFigure(0x8a5a38,0x5d3b22,0,0,0);
+  joseph.position.set(1.25,0.42,0.4); joseph.rotation.y=-Math.PI/2; joseph.scale.setScalar(0.93); ks.add(joseph);
+  function ksSheep(x,z,ry){
+    const sh=new THREE.Group(); sh.position.set(x,0.42,z); sh.rotation.y=ry; ks.add(sh);
+    const bd=sph(0.32, M(0xf3ecd9,{r:0.95}), sh, 0,0.4,0,{seg:14}); bd.scale.set(1,0.9,1.3);
+    box(0.24,0.28,0.38, M(0x6b5a48,{r:0.9}), sh, 0,0.58,0.44);
+    for(const sx of [-1,1]) for(const sz of [-1,1]) cyl(0.04,0.05,0.4, M(0x6b5a48,{r:0.9}), sh, sx*0.15,0.2,sz*0.26,{seg:8});
+  }
+  ksSheep(-0.8,0.95,0.5); ksSheep(0.9,1.0,-0.4); ksSheep(1.5,0.5,2.4);
+  const kstar=makeStarMesh(0.42, M(0xffc94d,{e:0xffb84d, ei:2.3, r:0.35}));
+  kstar.position.set(0,3.05,0.95); ks.add(kstar);
+  stringLights(ks,[new THREE.Vector3(-2.2,0.95,1.45), new THREE.Vector3(0,0.62,1.58), new THREE.Vector3(2.2,0.95,1.45)]);
+  makeTulipPot(ks,-2.0,1.7,0.9,0);
+  makeTulipPot(ks, 2.0,1.7,0.9,0);
+  ks.position.set(8.3,0.2,-2.5);
+  ks.rotation.y=Math.atan2(-8.3,2.5);
+  nlWorld.add(ks);
+}
+
+/* --- kerstmarkt stalls: oliebollen, stroopwafels, kaas, tulpen --- */
+function makeNlStall(x,z,ry,c1,c2,label,kind,signText){
+  const g=new THREE.Group(); g.position.set(x,0.18,z); g.rotation.y=ry; g.userData.label=label;
+  nlWorld.add(g);
+  box(3.4,1.0,1.5, MAT.woodMid, g, 0,0.5,0);
+  box(3.6,0.16,1.8, MAT.woodDark, g, 0,1.05,0);
+  for(const sx of [-1,1]) for(const sz of [-1,1]) cyl(0.06,0.06,2.5, MAT.woodDark, g, sx*1.6,1.25,sz*0.8);
+  box(4.0,0.08,2.5, M(0xffffff,{map:stripeTex(c1,c2),r:0.85}), g, 0,2.62,0,{rx:0.38});
+  box(4.0,0.07,2.2, MAT.snow, g, 0,2.72,-0.06,{rx:0.38,cast:false});
+  box(3.6,0.12,0.12, MAT.woodDark, g, 0,2.42,0.98,{cast:false});
+  mesh(new THREE.PlaneGeometry(2.7,0.6), new THREE.MeshStandardMaterial({map:signTexture(signText,null,'#7a2721','#ffe9b8'), roughness:0.7}), g, 0,2.12,1.03,{cast:false});
+  if(kind==='olie'){
+    const cols=[0xb07a2e,0xc98d3d,0xa66f28];
+    const rows=[[1.3,4],[1.56,3],[1.8,2]];
+    rows.forEach(([yy,cnt],ri)=>{
+      for(let i=0;i<cnt;i++) sph(0.19, M(cols[(i+ri)%3],{r:0.75}), g, -1.25+i*0.42+ri*0.2,yy,0.3,{seg:12});
+    });
+    cone(0.3,0.62, MAT.cream, g, 0.95,1.4,0.35,{rx:Math.PI,seg:14});
+    for(let i=0;i<3;i++){
+      const a=i/3*Math.PI*2;
+      sph(0.15, M(0xb07a2e,{r:0.75}), g, 0.95+Math.cos(a)*0.13,1.72,0.35+Math.sin(a)*0.13,{seg:10});
+    }
+    sph(0.16, M(0xb07a2e,{r:0.75}), g, 1.45,1.26,0.4,{seg:10});
+    sph(0.16, M(0xc98d3d,{r:0.75}), g, 1.45,1.26,-0.05,{seg:10});
+  } else if(kind==='wafel'){
+    for(const sx of [-1.15,-0.25,0.65]){
+      for(let i=0;i<4;i++) cyl(0.35,0.35,0.075, M(0xd9a441,{r:0.6}), g, sx+rand(-0.03,0.03),1.2+i*0.09,0.35,{seg:20,cast:false});
+      cyl(0.36,0.36,0.03, M(0x9a5a28,{r:0.55}), g, sx,1.57,0.35,{seg:20,cast:false});
+    }
+    for(let i=0;i<3;i++){
+      const wd=cyl(0.34,0.34,0.07, M(0xd9a441,{r:0.6}), g, 1.35,1.42,-0.25+i*0.12,{seg:20,cast:false});
+      wd.rotation.z=0.5; wd.rotation.x=0.4;
+    }
+    for(let i=0;i<3;i++) cyl(0.11,0.09,0.2, M(i%2?0xae1c28:0x21468b,{r:0.4}), g, -0.6+i*0.45,1.22,-0.42,{seg:12,cast:false});
+  } else if(kind==='kaas'){
+    const cheese=M(0xf2c94d,{r:0.5});
+    for(const sx of [-1.2,-0.35]){
+      for(let i=0;i<2;i++) cyl(0.44,0.44,0.26, cheese, g, sx,1.27+i*0.27,0.3,{seg:20});
+      cyl(0.45,0.45,0.05, M(0xc23030,{r:0.5}), g, sx,1.67,0.3,{seg:20,cast:false});
+    }
+    for(let i=0;i<2;i++){
+      const uw=cyl(0.46,0.46,0.24, cheese, g, 0.75,1.6,0.05+i*0.55,{rx:Math.PI/2,seg:20});
+    }
+    const wedge=box(0.62,0.34,0.5, cheese, g, 1.3,1.3,0.35); wedge.rotation.y=0.6;
+  } else { /* tulpen */
+    const cols=[0xc21f2e,0xffd94d,0xe75480,0xf5f5f5,0xe8590c];
+    for(let b=0;b<3;b++){
+      const bx=-1.1+b*0.95;
+      cyl(0.27,0.21,0.52, M(0x9aa0a4,{r:0.4,m:0.5}), g, bx,1.38,0.35,{seg:14});
+      for(let i=0;i<5;i++){
+        const a=i/5*Math.PI*2, px=bx+Math.cos(a)*0.14, pz=0.35+Math.sin(a)*0.14;
+        cyl(0.022,0.028,0.55, M(0x2e7d4f,{r:0.9}), g, px,1.82,pz,{seg:6,cast:false});
+        const cup=sph(0.1, M(cols[(i+b)%5],{r:0.55}), g, px,2.14,pz,{seg:10,cast:false}); cup.scale.y=1.35;
+      }
+    }
+  }
+  stringLights(g,[new THREE.Vector3(-1.9,2.32,1.05), new THREE.Vector3(0,2.18,1.18), new THREE.Vector3(1.9,2.32,1.05)]);
+  return g;
+}
+makeNlStall(-6.2,5.0, Math.atan2(6.2,-5.0), '#e8590c','#fff3da', '🍩 Oliebollen — vers uit de pan, met poedersuiker','olie','OLIEBOLLEN');
+makeNlStall(6.0,5.4, Math.atan2(-6.0,-5.4), '#ae1c28','#fff3da', '🧇 Stroopwafels — nog warm, plakkerig en goed','wafel','STROOPWAFELS');
+makeNlStall(2.5,-7.4, Math.atan2(-2.5,7.4), '#21468b','#fff3da', '🧀 De kaaskraam — kaas uit de wieg van Nederland','kaas','KAAS');
+makeNlStall(-6.3,-5.4, Math.atan2(6.3,5.4), '#1f5c3a','#fff3da', '🌷 Wintertulpen — kweek in de kas, voor de kersttafel','tulpen','TULPEN');
+
+/* --- bicycles, leaning on the railings with gifts aboard --- */
+function makeBicycle(x,z,ry,col,withTree=false,lean=false){
+  const g=new THREE.Group(); g.position.set(x,lean?0.1:0.02,z); g.rotation.y=ry;
+  if(lean) g.rotation.z=0.14;
+  g.userData.label='🚲 De fiets — krans om het stuur, cadeautjes achterop';
+  nlWorld.add(g);
+  const frame=M(col,{r:0.4,m:0.4});
+  function bikeWheel(wx){
+    mesh(new THREE.TorusGeometry(0.5,0.05,10,28), M(0x23262b,{r:0.6}), g, wx,0.5,0,{cast:false});
+    cyl(0.09,0.09,0.16, MAT.brass, g, wx,0.5,0,{rx:Math.PI/2,seg:10,cast:false});
+    for(let i=0;i<3;i++){
+      const sp=box(0.035,0.92,0.035, MAT.steel, g, wx,0.5,0,{cast:false});
+      sp.rotation.z=i*Math.PI/3;
+    }
+  }
+  bikeWheel(-0.62); bikeWheel(0.62);
+  function bar(x1,y1,x2,y2){
+    const len=Math.hypot(x2-x1,y2-y1);
+    const b=box(len,0.07,0.07, frame, g, (x1+x2)/2,(y1+y2)/2,0,{cast:false});
+    b.rotation.z=Math.atan2(y2-y1,x2-x1);
+  }
+  bar(-0.62,0.5,-0.28,1.02); bar(-0.62,0.5,-0.02,0.52); bar(-0.28,1.02,-0.02,0.52);
+  bar(-0.02,0.52,0.42,1.0); bar(-0.28,1.02,0.42,1.0); bar(0.42,1.0,0.62,0.5);
+  cyl(0.04,0.04,0.24, MAT.steel, g, -0.31,1.12,0,{rz:0.25,seg:8,cast:false});
+  box(0.32,0.08,0.24, M(0x5d3b22,{r:0.7}), g, -0.35,1.25,0,{cast:false});
+  cyl(0.035,0.035,0.26, MAT.steel, g, 0.46,1.12,0,{rz:-0.35,seg:8,cast:false});
+  cyl(0.035,0.035,0.62, MAT.steel, g, 0.52,1.26,0,{rx:Math.PI/2,seg:8,cast:false});
+  box(0.52,0.05,0.36, MAT.steel, g, -0.56,1.0,0,{cast:false});
+  gift(g,-0.56,1.04,0,0.42,0xe8590c);
+  const wr=makeWreath(0.17); wr.position.set(0.52,1.1,0.05); g.add(wr);
+  if(withTree){
+    box(0.62,0.42,0.52, MAT.woodMid, g, 0.98,1.02,0);
+    const tp=makePine(0.34,true); tp.position.set(0.98,1.16,0); g.add(tp);
+  }
+  return g;
+}
+makeBicycle(-8,8.5,0, 0xae1c28,false,true);
+makeBicycle(5.5,8.5,0.04, 0x21468b,true,true);
+makeBicycle(12,14.65,Math.PI, 0xe8590c,false,true);
+makeBicycle(-7.6,-6.4,0.9, 0x1f5c3a,false,false);
+
+/* --- bare winter trees along the canal --- */
+function makeBareTree(x,z,s=1){
+  const g=new THREE.Group(); g.position.set(x,0.02,z); g.rotation.y=rand(0,6.3);
+  g.userData.label='🌳 Kale winterbomen langs de gracht — rijp in de takken';
+  nlWorld.add(g);
+  cyl(0.13*s,0.3*s,2.6*s, MAT.trunk, g, 0,1.3*s,0,{seg:10});
+  for(let i=0;i<5;i++){
+    const a=i/5*Math.PI*2+rand(-0.3,0.3);
+    const br=cyl(0.04*s,0.09*s,1.9*s, MAT.trunk, g, Math.cos(a)*0.55*s,3.1*s,Math.sin(a)*0.55*s,{seg:8});
+    br.rotation.set(Math.sin(a)*0.75,0,-Math.cos(a)*0.75);
+    const tw=cyl(0.02*s,0.045*s,1.1*s, MAT.trunk, g, Math.cos(a)*1.25*s,3.8*s,Math.sin(a)*1.25*s,{seg:6,cast:false});
+    tw.rotation.set(Math.sin(a)*1.15,0,-Math.cos(a)*1.15);
+  }
+  return g;
+}
+for(const [x,z,s] of [[-15,8.65,1.1],[-5,8.65,0.95],[15,8.65,1.15],[25,8.65,1.0],[-15,14.35,1.05],[20,14.35,1.1],[-24,14.35,0.9]])
+  makeBareTree(x,z,s);
+
+/* --- a snowman in orange, guarding the ice --- */
+function makeNlSnowman(x,z,ry,s=1){
+  const g=new THREE.Group(); g.position.set(x,0.05,z); g.rotation.y=ry; g.scale.setScalar(s);
+  g.userData.label='⛄ Sneeuwpop met oranje sjaal — wacht op de Elfstedentocht';
+  nlWorld.add(g);
+  const sm=M(0xf6fafd,{r:0.85});
+  sph(0.8,sm,g,0,0.72,0); sph(0.56,sm,g,0,1.72,0); sph(0.4,sm,g,0,2.48,0);
+  cone(0.1,0.52, M(0xe07b39,{r:0.6}), g, 0,2.44,0.42,{rx:Math.PI/2});
+  sph(0.055,M(0x222222,{r:0.4}),g,-0.14,2.6,0.34,{cast:false,seg:8});
+  sph(0.055,M(0x222222,{r:0.4}),g, 0.14,2.6,0.34,{cast:false,seg:8});
+  for(let i=0;i<3;i++) sph(0.065,M(0x222222,{r:0.4}),g,0,(1.92-i*0.26)*1,0.54,{cast:false,seg:8});
+  mesh(new THREE.TorusGeometry(0.32,0.12,10,22), M(0xe8590c,{r:0.85}), g, 0,2.16,0,{rx:Math.PI/2});
+  box(0.15,0.55,0.07, M(0xe8590c,{r:0.85}), g, 0.26,1.82,0.4,{rz:0.15});
+  cyl(0.32,0.34,0.15, M(0x2b2e33,{r:0.55}), g, 0,2.84,0);
+  cyl(0.21,0.23,0.4, M(0x2b2e33,{r:0.55}), g, 0,3.08,0);
+  cyl(0.23,0.24,0.1, M(0xe8590c,{r:0.6}), g, 0,2.94,0,{cast:false});
+  for(const sd of [-1,1]){
+    const arm=cyl(0.035,0.05,1.05, MAT.trunk, g, sd*0.7,1.95,0);
+    arm.rotation.z=sd*1.05;
+  }
+  const fp=cyl(0.02,0.02,0.7, MAT.woodDark, g, 0.42,2.95,0.08,{seg:6,cast:false}); fp.rotation.z=-0.3;
+  mesh(new THREE.PlaneGeometry(0.55,0.34), new THREE.MeshStandardMaterial({map:flagTex, side:THREE.DoubleSide, roughness:0.85}), g, 0.68,3.18,0.08,{cast:false});
+  return g;
+}
+makeNlSnowman(-13.5,7.85,2.7,1.0);
+makeNlSnowman(19.5,8.0,-0.5,0.7);
+
+/* --- benches, a sled, and extra dressing --- */
+{
+  function bench(x,z,ry){
+    const g=new THREE.Group(); g.position.set(x,0.05,z); g.rotation.y=ry;
+    g.userData.label='🪑 Bankje aan de gracht — warme chocolade in de hand';
+    nlWorld.add(g);
+    for(const sx of [-0.95,0.95]) box(0.12,0.55,0.5, MAT.iron, g, sx,0.28,0);
+    box(2.3,0.1,0.55, MAT.woodMid, g, 0,0.58,0);
+    box(2.3,0.07,0.5, MAT.snow, g, 0,0.66,0,{cast:false});
+    for(const yy of [0.95,1.2]){
+      const sl=box(2.3,0.2,0.07, MAT.woodMid, g, 0,yy,-0.3,{cast:false});
+      sl.rotation.x=-0.25;
+    }
+    for(const sx of [-0.95,0.95]) box(0.1,0.75,0.1, MAT.iron, g, sx,0.85,-0.32,{cast:false}).rotation.x=-0.25;
+    return g;
+  }
+  bench(-7,14.45,Math.PI);
+  bench(19,8.55,0);
+  const sled=new THREE.Group(); sled.position.set(1.35,0.14,8.1); sled.rotation.y=0.5;
+  sled.userData.label='🛷 De slee — voor de terugweg van school';
+  nlWorld.add(sled);
+  box(0.65,0.08,1.5, M(0xb83a48,{r:0.55}), sled, 0,0.2,0);
+  for(const sx of [-0.3,0.3]) box(0.08,0.14,1.65, MAT.steel, sled, sx,0.07,0,{cast:false});
+  mesh(new THREE.TorusGeometry(0.3,0.05,8,16,Math.PI/2), MAT.steel, sled, -0.3,0.2,0.8,{ry:Math.PI/2,cast:false});
+  mesh(new THREE.TorusGeometry(0.3,0.05,8,16,Math.PI/2), MAT.steel, sled, 0.3,0.2,0.8,{ry:Math.PI/2,cast:false});
+  gift(sled,0,0.24,-0.25,0.5,0x21468b);
+  makeKlompen(nlWorld,-6.1,-11.1,0.5,1.15);
+  makeKlompen(nlWorld,6.8,14.85,-0.5,1.0);
+  makeKlompen(nlWorld,-10.5,15.6,2.6,0.9);
+  for(const [x,z] of [[-3,8.25],[3,8.25],[-3,14.75],[3,14.75],[8.15,0],[-8.15,0],[0,-8.15]])
+    makeTulipPot(nlWorld,x,z,1.15);
+  for(const [x,z,s] of [[-28,-4,1.2],[28,4,1.3],[-28,16,1.0],[24,-17,1.1]])
+    { const p=makePine(s*0.9); p.position.set(x,0,z); p.rotation.y=rand(0,6.3); nlWorld.add(p); }
+}
+/* red-white-blue bunting over the plein and the bridge */
+for(const [x,z] of [[-24,8.95],[-24,14.05],[24,8.95],[24,14.05]]){
+  cyl(0.07,0.09,4.6, MAT.woodDark, nlWorld, x,2.3,z,{seg:10});
+  sph(0.14, lampGlassMat, nlWorld, x,4.7,z,{cast:false,seg:10});
+}
+nlFlagString(-6,4.4,-6, 6,4.4,-6);
+nlFlagString(-6,4.4,6, 6,4.4,6);
+nlFlagString(-6,4.4,-6, -6,4.4,6);
+nlFlagString(6,4.4,-6, 6,4.4,6);
+nlFlagString(-24,4.55,8.95, -2.3,4.5,8.8, 16);
+nlFlagString(2.3,4.5,14.2, 24,4.55,14.05, 16);
+nlFlagString(-2.2,4.5,8.8, -2.2,4.5,14.2, 5);
+nlFlagString(2.2,4.5,8.8, 2.2,4.5,14.2, 5);
+
+/* ============================================================
    Particles: steam & smoke puffs, star sparkles
-============================================================ */
+   ============================================================ */
 const PUFFS=240;
 const puffPool=[];
 for(let i=0;i<PUFFS;i++){
@@ -1771,7 +2545,7 @@ const snowMat=new THREE.PointsMaterial({map:softCircleTex,color:0xffffff,size:0.
 const snowfall=new THREE.Points(snowGeo, snowMat);
 scene.add(snowfall);
 function updateSnow(dt, t){
-  if(!snowOn || activeScene!==1) return;
+  if(!snowOn || activeScene===2) return;
   for(let i=0;i<SNOW_N;i++){
     snowPos[i*3+1] -= snowVel[i*2]*dt;
     snowPos[i*3]   += Math.sin(t*0.8 + snowVel[i*2+1])*0.55*dt - 0.35*dt;
@@ -1793,7 +2567,7 @@ const MOODS = {
 const moodOrder=['dusk','night','day'];
 let moodKey='dusk';
 const cur = { sunI:1.9, hemiI:0.55, exp:1.12, winI:1.9, lamp:0.6 };
-const _sunWin=new THREE.Vector3(34,48,22), _sunMex=new THREE.Vector3(-42,22,16), _sunDay=new THREE.Vector3(30,55,18);
+const _sunWin=new THREE.Vector3(34,48,22), _sunMex=new THREE.Vector3(-42,22,16), _sunNl=new THREE.Vector3(-38,20,30), _sunDay=new THREE.Vector3(30,55,18);
 function applyMood(dt){
   const m=MOODS[moodKey];
   const k=1-Math.exp(-dt*2.6);
@@ -1801,7 +2575,7 @@ function applyMood(dt){
   scene.fog.color.lerp(m.bg,k);
   sun.color.lerp(m.sun,k);
   cur.sunI=lerp(cur.sunI,m.sunI,k); sun.intensity=cur.sunI;
-  sun.position.lerp(moodKey==='day'? _sunDay : (activeScene===2? _sunMex : _sunWin), k);
+  sun.position.lerp(moodKey==='day'? _sunDay : (activeScene===3? _sunNl : activeScene===2? _sunMex : _sunWin), k);
   cur.hemiI=lerp(cur.hemiI,m.hemiI,k); hemi.intensity=cur.hemiI;
   cur.exp=lerp(cur.exp,m.exp,k); renderer.toneMappingExposure=cur.exp;
   cur.winI=lerp(cur.winI,m.winI,k); winMats.forEach((w,i)=> w.emissiveIntensity = cur.winI*(i===2?0.5:1));
@@ -1859,6 +2633,12 @@ const villancico = [
   [66,1],[69,1],[71,1],[69,1],[67,1],[64,1],[62,1],[64,1],[67,3],
   [62,1],[67,1],[71,1],[67,1],[69,1],[71,2],[74,1],[76,1],[74,1],[71,1],[69,1],[67,2],[62,2],
 ];
+/* "O denneboom" — the Dutch O Tannenbaum, in G major */
+const oDenneboom = [
+  [62,1],[67,1],[67,2],[69,1],[67,1],[66,1],[64,2],[62,1],[64,1],[66,1],[67,3],
+  [64,1],[64,1],[66,1],[67,2],[69,1],[67,1],[66,1],[64,2],[62,2],
+  [62,1],[67,1],[67,2],[69,1],[67,1],[66,1],[64,2],[66,1],[64,1],[62,1],[59,3],
+];
 let activeMelody = melody;
 let musicOn=false, musicTimer=null, noteIdx=0, nextNoteT=0;
 function bell(freq, when, vol=0.14){
@@ -1910,7 +2690,7 @@ function ringBell(){
 let trainSpeed=1, trainPaused=false, snowOn=true, rideMode=false;
 const $=id=>document.getElementById(id);
 const btnTrain=$('btnTrain'), btnSnow=$('btnSnow'), btnOrbit=$('btnOrbit'), btnMusic=$('btnMusic'), btnRide=$('btnRide');
-const btnScene1=$('btnScene1'), btnScene2=$('btnScene2');
+const btnScene1=$('btnScene1'), btnScene2=$('btnScene2'), btnScene3=$('btnScene3');
 
 btnTrain.onclick=()=>{
   trainPaused=!trainPaused;
@@ -1919,7 +2699,7 @@ btnTrain.onclick=()=>{
 };
 $('speedRange').addEventListener('input', e=>{ trainSpeed=parseFloat(e.target.value); });
 btnSnow.onclick=()=>{
-  snowOn=!snowOn; snowfall.visible=snowOn && activeScene===1; btnSnow.classList.toggle('active', snowOn);
+  snowOn=!snowOn; snowfall.visible=snowOn && activeScene!==2; btnSnow.classList.toggle('active', snowOn);
 };
 btnOrbit.onclick=()=>{
   controls.autoRotate=!controls.autoRotate;
@@ -1927,7 +2707,7 @@ btnOrbit.onclick=()=>{
 };
 $('btnWhistle').onclick=()=>{
   if(activeScene===2){ bellHit=1; try{ ringBell(); }catch(e){} }
-  else whistle();
+  else whistle();   /* scene 1 train, scene 3 Pakjesboot */
 };
 btnMusic.onclick=()=>{
   toggleMusic(!musicOn);
@@ -1938,39 +2718,48 @@ $('btnMode').onclick=()=>{
   $('btnMode').textContent = MOODS[moodKey].label;
 };
 
-/* scene switching: Winterholly (1) <-> Navidad en el Pueblo (2) */
+/* scene switching: Winterholly (1) <-> Navidad en el Pueblo (2) <-> Kerst op de Gracht (3) */
 function switchScene(n){
   if(n===activeScene) return;
   activeScene=n;
   exitRide();
+  const isMex = n===2, isNl = n===3;
   world.visible = n===1;
-  mexWorld.visible = n===2;
-  snowfall.visible = snowOn && n===1;
+  mexWorld.visible = isMex;
+  nlWorld.visible = isNl;
+  snowfall.visible = snowOn && !isMex;
   if(groundSparkles) groundSparkles.visible = n===1;
-  document.body.classList.toggle('mex-mode', n===2);
+  document.body.classList.toggle('mex-mode', isMex);
+  document.body.classList.toggle('nl-mode', isNl);
   btnScene1.classList.toggle('active', n===1);
-  btnScene2.classList.toggle('active', n===2);
-  $('plaqueEyebrow').textContent = n===2? '★ Las Posadas · Diciembre ★' : '★ The North Pole Line Presents ★';
-  $('plaqueTitle').textContent = n===2? 'Navidad en el Pueblo' : 'Christmas Village';
-  $('plaqueSub').innerHTML = n===2?
+  btnScene2.classList.toggle('active', isMex);
+  btnScene3.classList.toggle('active', isNl);
+  $('plaqueEyebrow').textContent = isNl? '★ Pakjesboot Aankomst ★' : isMex? '★ Las Posadas · Diciembre ★' : '★ The North Pole Line Presents ★';
+  $('plaqueTitle').textContent = isNl? 'Kerst op de Gracht' : isMex? 'Navidad en el Pueblo' : 'Christmas Village';
+  $('plaqueSub').innerHTML = isNl?
+    'Schaatsen op de gracht, oliebollen<br>en Sinterklaas in de stad.' :
+    isMex?
     'Una posada en el pueblo — luminarias, piñatas<br>y villancicos bajo las estrellas.' :
     'A tin-toy town of 1952, lit by lamplight<br>and kept warm by the evening train.';
-  $('btnTree').textContent = n===2? '✨ El Nacimiento' : '🎄 The Big Tree';
-  $('btnWhistle').textContent = n===2? '🔔 Las Campanas' : '📣 Whistle';
-  btnMusic.textContent = n===2? '🎶 Las Posadas' : '🎶 Jingle Bells';
-  $('hint').innerHTML = n===2?
+  $('btnTree').textContent = isNl? '🎄 De Kerstboom' : isMex? '✨ El Nacimiento' : '🎄 The Big Tree';
+  $('btnWhistle').textContent = isMex? '🔔 Las Campanas' : isNl? '🚢 Pakjesboot' : '📣 Whistle';
+  btnMusic.textContent = isNl? '🎶 O Denneboom' : isMex? '🎶 Las Posadas' : '🎶 Jingle Bells';
+  $('hint').innerHTML = isNl?
+    'Drag to look around · Scroll to zoom<br>Click the windmill, Sinterklaas, or the Pakjesboot' :
+    isMex?
     'Drag to look around · Scroll to zoom<br>Click the piñata, the parroquia bell, or the procession' :
     'Drag to look around · Scroll to zoom<br>Click the tree, the train, or Santa Claus';
-  activeMelody = n===2? villancico : melody;
+  activeMelody = isNl? oDenneboom : isMex? villancico : melody;
   noteIdx=0;
   if(musicOn && actx) nextNoteT = actx.currentTime+0.1;
-  moodKey = n===2? 'night' : 'dusk';
+  moodKey = isMex? 'night' : 'dusk';
   $('btnMode').textContent = MOODS[moodKey].label;
   tooltip.classList.remove('show');
   flyTo(ovPos(),[0,1.2,0],1.8);
 }
 btnScene1.onclick=()=>switchScene(1);
 btnScene2.onclick=()=>switchScene(2);
+btnScene3.onclick=()=>switchScene(3);
 
 /* camera flights */
 let camAnim=null;
@@ -1985,6 +2774,9 @@ $('btnTree').onclick=()=>{
   if(activeScene===2 && nacimientoGroup){
     nacimientoGroup.getWorldPosition(_ep);
     flyTo([_ep.x+6.2,_ep.y+3.6,_ep.z+6.2],[_ep.x,_ep.y+1.1,_ep.z]);
+  } else if(activeScene===3 && nlTreeGroup){
+    nlTreeGroup.getWorldPosition(_ep);
+    flyTo([_ep.x+7.5,_ep.y+4.5,_ep.z+7.5],[_ep.x,_ep.y+2.6,_ep.z]);
   } else flyTo([8.0,5.8,7.5],[-3.0,3.6,-1.4]);
 };
 let savedPose=null;
@@ -2017,7 +2809,7 @@ function pickRoot(obj){
 function castAt(e){
   ptr.x=(e.clientX/innerWidth)*2-1; ptr.y=-(e.clientY/innerHeight)*2+1;
   ray.setFromCamera(ptr, camera);
-  const hits=ray.intersectObjects((activeScene===2? mexWorld : world).children, true);
+  const hits=ray.intersectObjects((activeScene===3? nlWorld : activeScene===2? mexWorld : world).children, true);
   for(const h of hits){ const r=pickRoot(h.object); if(r) return r; }
   return null;
 }
@@ -2051,6 +2843,27 @@ canvas.addEventListener('pointerup', e=>{
     if(bellPivot){ bellPivot.getWorldPosition(_ep); _ep.y+=0.3; sparkleBurst(_ep, 30); }
   } else if(r.userData.action==='nacimiento'){
     if(nacimientoGroup){ nacimientoGroup.getWorldPosition(_ep); _ep.y+=1.6; sparkleBurst(_ep, 36); }
+  } else if(r.userData.action==='windmill'){
+    windmillBoost=1;
+    r.getWorldPosition(_ep); _ep.y+=7.2;
+    sparkleBurst(_ep, 34);
+  } else if(r.userData.action==='sint'){
+    sintJump=1;
+    r.getWorldPosition(_ep); _ep.y+=3.0;
+    sparkleBurst(_ep, 30);
+  } else if(r.userData.action==='boat'){
+    try{ whistle(); }catch(err){}
+    r.getWorldPosition(_ep); _ep.y+=3.4; _ep.x-=3.6;
+    sparkleBurst(_ep, 26);
+  } else if(r.userData.action==='church'){
+    nlBellHit=1;
+    try{ ringBell(); }catch(err){}
+    r.getWorldPosition(_ep); _ep.y+=7.4;
+    sparkleBurst(_ep, 28);
+    if(nlBellPivot){ nlBellPivot.getWorldPosition(_ep); sparkleBurst(_ep, 14); }
+  } else if(r.userData.action==='nltree' || r.userData.action==='kerststal'){
+    r.getWorldPosition(_ep); _ep.y+= (r.userData.action==='nltree'? 6.4 : 2.2);
+    sparkleBurst(_ep, 36);
   } else if(r.userData.action==='santa'){
     santaJump=1;
     santa.getWorldPosition(_ep); _ep.y+=3.2;
@@ -2082,7 +2895,7 @@ function animate(){
     loco.rotation.z = Math.sin(trainU*Math.PI*2*22)*0.006*effSpeed;
     emitSteam(dt, effSpeed);
   }
-  emitSmoke(dt, activeScene===2? mexSmokeEmitters : smokeEmitters);
+  emitSmoke(dt, activeScene===3? nlSmokeEmitters : activeScene===2? mexSmokeEmitters : smokeEmitters);
 
   /* twinkles, flashes, pulses */
   bulbMats.forEach((m,i)=>{ m.emissiveIntensity = (1.9 + Math.sin(t*2.6 + i*1.7)*0.85); });
@@ -2124,6 +2937,34 @@ function animate(){
     bagMat.emissiveIntensity = 1.55 + Math.sin(t*7.3)*0.22 + Math.sin(t*12.7)*0.13;
     flameMat.emissiveIntensity = 2.4 + Math.sin(t*9.1)*0.5;
     bandFigs.forEach((f,i)=>{ f.rotation.y = f.userData.baseRY + Math.sin(t*2+i*1.4)*0.09; });
+  }
+
+  /* canal life — Kerst op de Gracht */
+  if(activeScene===3){
+    if(windmillPivot) windmillPivot.rotation.z += dt*(0.55 + windmillBoost*3.4);
+    if(windmillBoost>0) windmillBoost=Math.max(0, windmillBoost-dt*0.35);
+    if(nlMillFlag) nlMillFlag.rotation.y = Math.sin(t*2.6)*0.3;
+    for(const s of nlSkaters){
+      s.t += dt*s.speed;
+      s.pivot.position.x = s.cx + Math.sin(s.t)*s.range;
+      s.pivot.position.z = s.cz;
+      s.pivot.position.y = 0.3 + Math.abs(Math.sin(t*3+s.phase))*0.035;
+      s.pivot.rotation.y = Math.cos(s.t)>=0? Math.PI/2 : -Math.PI/2;
+    }
+    for(const f of nlFlags) f.rotation.x = Math.sin(t*2.4+f.userData.phase)*0.32;
+    if(sintGroup){
+      sintGroup.position.y = sintBaseY + Math.sin(t*1.6)*0.03
+        + (sintJump>0? Math.abs(Math.sin((1-sintJump)*Math.PI))*0.55 : 0);
+      sintGroup.rotation.z = sintJump>0? Math.sin((1-sintJump)*Math.PI*2)*0.07*sintJump : 0;
+    }
+    if(sintJump>0) sintJump=Math.max(0, sintJump-dt*0.8);
+    if(boatGroup){
+      boatGroup.position.y = boatBaseY + Math.sin(t*0.9)*0.02;
+      boatGroup.rotation.z = Math.sin(t*0.7)*0.008;
+    }
+    if(nlBellPivot) nlBellPivot.rotation.z = nlBellHit>0? Math.sin(t*7)*0.38*nlBellHit : Math.sin(t*1.1)*0.03;
+    if(nlBellHit>0) nlBellHit=Math.max(0, nlBellHit-dt*0.4);
+    if(nlCarolers) nlCarolers.position.y = 0.2 + Math.sin(t*1.8)*0.02;
   }
 
   updateSnow(dt,t);
